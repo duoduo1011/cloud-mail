@@ -111,6 +111,56 @@ const accountService = {
 		return orm(c).select().from(account).where(sql`${account.email} COLLATE NOCASE = ${email}`).get();
 	},
 
+	/**
+	 * 域名全收：为不存在的收件地址自动创建收件箱。
+	 * 归属者优先取 auto_create_owner，未配置时用 admin。
+	 * 只处理 env.domain 中已配置的域名，避免给任意域名建号。
+	 */
+	async autoCreate(c, email) {
+		const ownerEmail = c.env.auto_create_owner || c.env.admin;
+		if (!ownerEmail) {
+			return null;
+		}
+
+		const domain = emailUtils.getDomain(email);
+		const domains = c.env.domain || [];
+		if (!domain || !domains.includes(domain)) {
+			return null;
+		}
+
+		const owner = await userService.selectByEmail(c, ownerEmail);
+		if (!owner) {
+			console.warn(`auto create mailbox skipped: owner ${ownerEmail} not found`);
+			return null;
+		}
+
+		let accountRow = await this.selectByEmailIncludeDel(c, email);
+		if (accountRow) {
+			// 之前被软删的地址重新收到邮件时恢复，而不是重复插入
+			if (accountRow.isDel === isDel.DELETE) {
+				await this.restoreByEmail(c, email);
+				accountRow.isDel = isDel.NORMAL;
+			}
+			return accountRow;
+		}
+
+		accountRow = await orm(c).insert(account).values({
+			email,
+			userId: owner.userId,
+			name: emailUtils.getName(email)
+		}).returning().get();
+
+		// 并发投递时可能插入重复行，回读时取最早的一条
+		const rows = await orm(c)
+			.select()
+			.from(account)
+			.where(sql`${account.email} COLLATE NOCASE = ${email}`)
+			.orderBy(asc(account.accountId))
+			.all();
+
+		return rows[0] || accountRow;
+	},
+
 	list(c, params, userId) {
 
 		let { accountId, size, lastSort } = params;
@@ -282,3 +332,4 @@ const accountService = {
 };
 
 export default accountService;
+//（注：内容由AI生成）
