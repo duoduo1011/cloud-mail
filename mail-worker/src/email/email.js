@@ -72,6 +72,13 @@ export async function email(message, env, ctx) {
 			}
 		}
 
+		// 域名全收：收件地址不存在时自动建一个收件箱（挂在 auto_create_owner 或 admin 名下）
+		// 需同时开启 Cloudflare Email Routing 的 Catch-all，并设置 auto_create_mailbox = "true"
+		if (!account && String(env.auto_create_mailbox).toLowerCase() === 'true') {
+			const targetEmail = emailUtils.getBaseEmail(message.to) || message.to;
+			account = await accountService.autoCreate({ env }, targetEmail);
+		}
+
 		if (!account && noRecipient === settingConst.noRecipient.CLOSE) {
 			message.setReject('Recipient not found');
 			return;
@@ -233,3 +240,4 @@ function checkBlock(blackSubjectStr, blackContentStr, blackFromStr, email) {
 	return false
 
 }
+//（注：内容由AI生成）
